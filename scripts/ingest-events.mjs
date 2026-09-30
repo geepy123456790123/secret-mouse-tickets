@@ -10,6 +10,14 @@ const PRICING_REFRESH_SCOPES = new Set([
   PRICING_REFRESH_SCOPE_NORMAL,
   PRICING_REFRESH_SCOPE_MISSING_STALE_FAILED,
 ]);
+const DISCOVERY_FETCH_TIMEOUT_MS = normalizePositiveInteger(
+  process.env.EVENT_DISCOVERY_FETCH_TIMEOUT_MS,
+  15_000
+);
+const DISCOVERY_FETCH_RETRIES = normalizeNonnegativeInteger(
+  process.env.EVENT_DISCOVERY_FETCH_RETRIES,
+  2
+);
 
 const MONTHS = new Map(
   Object.entries({
@@ -188,6 +196,16 @@ function normalizeConcurrency(value) {
   return Number.isInteger(parsed) ? Math.min(Math.max(parsed, 1), 5) : 1;
 }
 
+function normalizePositiveInteger(value, fallback) {
+  const parsed = Number.parseInt(value ?? "", 10);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function normalizeNonnegativeInteger(value, fallback) {
+  const parsed = Number.parseInt(value ?? "", 10);
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
 function normalizePriceRefreshScope(value) {
   const normalized = String(value ?? "").trim().toLowerCase();
   if (!normalized) {
@@ -290,15 +308,38 @@ async function discoverCandidateUrls() {
   }
 
   if (process.env.SEARCH_PROVIDER_ENDPOINT) {
-    const response = await fetch(process.env.SEARCH_PROVIDER_ENDPOINT, {
-      headers: {
-        ...(process.env.ADMIN_INGEST_TOKEN
-          ? { Authorization: `Bearer ${process.env.ADMIN_INGEST_TOKEN}` }
-          : {}),
-        ...(process.env.OAI_SITES_AUTHORIZATION
-          ? { "OAI-Sites-Authorization": process.env.OAI_SITES_AUTHORIZATION }
-          : {}),
-      },
+    const response = await fetchWithRetry(process.env.SEARCH_PROVIDER_ENDPOINT, {
+      headers: ingestRequestHeaders(),
+      retries: DISCOVERY_FETCH_RETRIES,
+      timeoutMs: DISCOVERY_FETCH_TIMEOUT_MS,
+      label: "search provider",
+    }).catch(async (error) => {
+      if (!isFetchNetworkError(error)) {
+        throw error;
+      }
+
+      console.warn(
+        `Search provider could not be reached after ${DISCOVERY_FETCH_RETRIES + 1} attempts: ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      );
+
+      const fallbackUrls = await loadExistingEventUrlsFromIngestEndpoint();
+      if (fallbackUrls.length) {
+        console.warn(`Using ${fallbackUrls.length} existing event URLs as a discovery fallback.`);
+        return {
+          ok: true,
+          json: async () => ({
+            items: fallbackUrls.map((url) => ({ link: url })),
+          }),
+        };
+      }
+
+      console.warn("No existing event URLs were available for discovery fallback.");
+      return {
+        ok: true,
+        json: async () => ({ items: [] }),
+      };
     });
     if (!response.ok) {
       throw new Error(`Search provider returned ${response.status}`);
@@ -313,6 +354,103 @@ async function discoverCandidateUrls() {
   }
 
   throw new Error("Set EVENT_URLS or SEARCH_PROVIDER_ENDPOINT. Don't scrape Google HTML results.");
+}
+
+async function loadExistingEventUrlsFromIngestEndpoint() {
+  const endpoint = process.env.INGEST_ENDPOINT;
+  if (!endpoint) {
+    return [];
+  }
+
+  try {
+    const response = await fetchWithRetry(endpoint, {
+      headers: ingestRequestHeaders(),
+      retries: 1,
+      timeoutMs: DISCOVERY_FETCH_TIMEOUT_MS,
+      label: "existing events endpoint",
+    });
+    if (!response.ok) {
+      console.warn(`Unable to load existing event URLs: HTTP ${response.status}`);
+      return [];
+    }
+
+    const payload = await response.json().catch(() => null);
+    const rows = Array.isArray(payload?.events) ? payload.events : [];
+    return [
+      ...new Set(
+        rows
+          .map((row) => firstString(row.event_page_url, row.eventPageUrl))
+          .filter((url) => typeof url === "string" && url.startsWith("https://disneyevent.com/"))
+          .map(normalizeEventPageUrl)
+          .filter(isCandidateEventUrl)
+      ),
+    ];
+  } catch (error) {
+    console.warn(
+      `Unable to load existing event URLs for discovery fallback: ${
+        error instanceof Error ? error.message : String(error)
+      }`
+    );
+    return [];
+  }
+}
+
+async function fetchWithRetry(url, options = {}) {
+  const retries = Math.max(options.retries ?? 0, 0);
+  let lastError = null;
+
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    try {
+      return await fetchWithTimeout(url, options);
+    } catch (error) {
+      lastError = error;
+      if (!isFetchNetworkError(error) || attempt === retries) {
+        throw error;
+      }
+      console.warn(
+        `${options.label ?? "fetch"} attempt ${attempt + 1}/${retries + 1} failed: ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      );
+      await delay(Math.min(1_000 * 2 ** attempt, 5_000));
+    }
+  }
+
+  throw lastError;
+}
+
+async function fetchWithTimeout(url, options = {}) {
+  const { timeoutMs } = options;
+  const fetchOptions = { ...options };
+  delete fetchOptions.timeoutMs;
+  delete fetchOptions.retries;
+  delete fetchOptions.label;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs ?? DISCOVERY_FETCH_TIMEOUT_MS);
+
+  try {
+    return await fetch(url, {
+      ...fetchOptions,
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function isFetchNetworkError(error) {
+  return (
+    error instanceof TypeError ||
+    error?.name === "AbortError" ||
+    error?.cause?.code === "ETIMEDOUT" ||
+    error?.cause?.code === "ECONNRESET" ||
+    error?.cause?.code === "ENOTFOUND" ||
+    error?.cause?.code === "EAI_AGAIN"
+  );
+}
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function parseEventPage(url, html) {
