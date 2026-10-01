@@ -5,7 +5,9 @@ import {
   type EventRecord,
 } from "@/lib/eligibility";
 import { todayIso } from "@/lib/dates";
-import { parseTicketOfferPreview } from "@/lib/ticket-offers";
+import { getCachedTicketComparison } from "@/lib/ticket-quote-service";
+import { env } from "cloudflare:workers";
+import type { TicketQuoteJob } from "@/worker/ticket-quote-workflow";
 
 type AttributionInput = {
   visitId: string | null;
@@ -40,12 +42,12 @@ export async function POST(request: Request) {
     const today = todayIso();
     const event = await db
       .prepare(
-        "SELECT * FROM events WHERE destination = 'disney_world' AND valid_start_date <= ? AND valid_end_date >= ? AND event_start_date > ? ORDER BY CASE WHEN ticket_price_status = 'collected' AND ticket_prices_json IS NOT NULL THEN 0 ELSE 1 END, event_start_date ASC LIMIT 1"
+        "SELECT * FROM events WHERE destination = 'disney_world' AND ticket_booking_url IS NOT NULL AND ticket_booking_url != '' AND valid_start_date <= ? AND valid_end_date >= ? AND event_start_date > ? ORDER BY CASE WHEN ticket_price_status = 'collected' AND ticket_prices_json IS NOT NULL THEN 0 ELSE 1 END, event_start_date ASC LIMIT 1"
       )
       .bind(input.visitStartDate, input.visitEndDate, today)
       .first<EventRecord>();
 
-    const reason = disqualificationReason(input, event ?? null);
+    const reason = disqualificationReason(event ?? null);
     const leadId = crypto.randomUUID();
     const status = reason ? "not_found" : "matched";
 
@@ -86,20 +88,41 @@ export async function POST(request: Request) {
       return Response.json({ outcome: "not_found", message: reason });
     }
 
+    await db.prepare("UPDATE leads SET first_park_date = ? WHERE id = ?")
+      .bind(input.firstParkDate, leadId).run();
+
+    const quoteInput = {
+      startDate: input.firstParkDate, ticketDays: input.themeParkDays,
+      adults: input.guests10Plus, children: input.guests3To9,
+    };
+    const offer = { eventPageUrl: event.event_page_url, ticketBookingUrl: event.ticket_booking_url! };
+    const comparison = await getCachedTicketComparison(db, quoteInput, offer);
+    await db.prepare("UPDATE leads SET first_park_date = ?, ticket_comparison_json = ? WHERE id = ?")
+      .bind(input.firstParkDate, comparison ? JSON.stringify(comparison) : null, leadId).run();
+
+    let quoteStatus = comparison ? "ready" : "pending";
+    if (!comparison) {
+      try {
+        await (env as typeof env & { TICKET_QUOTES: Workflow<TicketQuoteJob> }).TICKET_QUOTES.create({
+          id: leadId, params: { leadId, input: quoteInput, offer },
+        });
+      } catch {
+        console.warn("Ticket quote job could not be started.");
+        quoteStatus = "unavailable";
+      }
+    }
+
     return Response.json({
       outcome: "matched",
       leadId,
+      comparison,
+      quoteStatus,
       event: {
-        eventPageUrl: event.event_page_url,
         infoBannerFirst: event.info_banner_first,
         eventStartDate: event.event_start_date,
         eventEndDate: event.event_end_date,
         validStartDate: event.valid_start_date,
         validEndDate: event.valid_end_date,
-        ticketOfferPreview: parseTicketOfferPreview(
-          event.ticket_prices_json,
-          event.ticket_prices_collected_at
-        ),
       },
     });
   } catch (error) {

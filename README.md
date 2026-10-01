@@ -9,7 +9,7 @@ npm install
 npm run dev
 ```
 
-Open the local URL printed by the dev server. The app seeds one future demo event so the default form values produce a match.
+Open the local URL printed by the dev server. Exact-price searches require a real ingested event with a Disney booking URL and a configured `BROWSERLESS_API_TOKEN`. Demo events cannot supply verified ticket prices.
 
 ## Environment
 
@@ -53,6 +53,24 @@ https://secret-mouse-savers.grant-raderm-6472.chatgpt-team.site/api/square/webho
 ```
 
 Subscribe to Square payment events that include completed payment updates, such as `payment.updated`. The webhook verifies Square's HMAC signature, matches the payment to the local order, marks completed payments as paid, logs Square payment details, and sends the confirmation email.
+
+## Exact ticket comparisons
+
+The search collects fresh, tax-inclusive whole-party prices from Disney's standard ticket store and the matched event's convention store. It supports 2–10 days, one park per day, and up to nine guests in each age band. Arrival and first park day are separate because Disney prices tickets by their start date.
+
+`lib/ticket-quote-service.ts` uses `scripts/disney-regular-quote.mjs` with separate Browserless sessions and a 30-minute D1 cache keyed by the exact date, party, ticket days, and event referral plus booking URL. Catalog “from” prices are never used for this comparison. The collector verifies the final selection, ticket validity, unit prices, tax, and party totals before the app shows savings.
+
+Search returns the date match immediately. Fresh cached comparisons return with it; otherwise the `TICKET_QUOTES` Cloudflare Workflow collects both quotes in parallel and saves the comparison to the lead. The result card polls `/api/ticket-quote` every 2.5 seconds, stops on completion/failure or after five minutes, and cancels polling when dates change. Checkout still requires a fresh, verified positive comparison. Workflow configuration lives in `vite.config.ts`, and its entrypoint is exported by `worker/index.ts`.
+
+The price bar reports collection milestones stored in `ticket_quote_progress`, with animated stripes while a stage is running and reduced-motion support. Each price source gets one automatic retry. Scheduled pre-caching is disabled: quotes are collected only when a search needs them, and successful quotes are reused for up to 30 minutes. The explicit empty cron list in `vite.config.ts` removes the previous production schedule.
+
+Search is free and does not require email. A fresh, positive comparison is required before new searches can create a $29 service-fee checkout. The result shows both ticket savings and savings after the fee; email is collected when continuing. Failed collections show a retry state without a payment button. Disney prices and availability may change before the customer purchases tickets.
+
+Run the focused checks with:
+
+```bash
+node --test tests/ticket-quotes.test.mjs tests/ticket-checkout.test.mjs tests/pricing.test.mjs
+```
 
 ## Event ingestion
 

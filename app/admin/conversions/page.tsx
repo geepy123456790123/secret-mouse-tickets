@@ -168,11 +168,37 @@ type ManagedTopBanner = {
   highlightColor: string;
 };
 
+type CouponAdminPayload = {
+  ok?: boolean;
+  coupons?: ManagedCoupon[];
+  error?: string;
+};
+
+type BannerAdminPayload = {
+  ok?: boolean;
+  banner?: ManagedTopBanner;
+  error?: string;
+};
+
 const defaultWindow = getDefaultWindow();
 
 type AdminConversionsDashboardProps = {
   showHeader?: boolean;
 };
+
+async function readJsonResponse<T>(response: Response, fallbackMessage: string): Promise<T> {
+  const text = await response.text();
+
+  if (!text.trim()) {
+    throw new Error(response.ok ? fallbackMessage : `${fallbackMessage} (${response.status})`);
+  }
+
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new Error(response.ok ? fallbackMessage : `${fallbackMessage} (${response.status})`);
+  }
+}
 
 export function AdminConversionsDashboard({
   showHeader = true,
@@ -215,7 +241,10 @@ export function AdminConversionsDashboard({
     try {
       const params = new URLSearchParams({ start: startDate, end: endDate });
       const response = await fetch(`/admin/api/conversions?${params.toString()}`);
-      const payload = (await response.json()) as ConversionData;
+      const payload = await readJsonResponse<ConversionData>(
+        response,
+        "Unable to load conversions."
+      );
 
       if (!response.ok) {
         setError(payload.error ?? "Unable to load conversions.");
@@ -249,11 +278,10 @@ export function AdminConversionsDashboard({
           expiresAt: draftCoupon.expiresAt || null,
         }),
       });
-      const payload = (await response.json()) as {
-        ok?: boolean;
-        coupons?: ManagedCoupon[];
-        error?: string;
-      };
+      const payload = await readJsonResponse<CouponAdminPayload>(
+        response,
+        "Unable to create coupon."
+      );
 
       if (!response.ok || !payload.ok || !payload.coupons) {
         throw new Error(payload.error ?? "Unable to create coupon.");
@@ -291,11 +319,10 @@ export function AdminConversionsDashboard({
           expiresAt: coupon.expiresAt,
         }),
       });
-      const payload = (await response.json()) as {
-        ok?: boolean;
-        coupons?: ManagedCoupon[];
-        error?: string;
-      };
+      const payload = await readJsonResponse<CouponAdminPayload>(
+        response,
+        "Unable to save coupon."
+      );
 
       if (!response.ok || !payload.ok || !payload.coupons) {
         throw new Error(payload.error ?? "Unable to save coupon.");
@@ -319,11 +346,10 @@ export function AdminConversionsDashboard({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id }),
       });
-      const payload = (await response.json()) as {
-        ok?: boolean;
-        coupons?: ManagedCoupon[];
-        error?: string;
-      };
+      const payload = await readJsonResponse<CouponAdminPayload>(
+        response,
+        "Unable to delete coupon."
+      );
 
       if (!response.ok || !payload.ok || !payload.coupons) {
         throw new Error(payload.error ?? "Unable to delete coupon.");
@@ -352,11 +378,10 @@ export function AdminConversionsDashboard({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(bannerSettings),
       });
-      const payload = (await response.json()) as {
-        ok?: boolean;
-        banner?: ManagedTopBanner;
-        error?: string;
-      };
+      const payload = await readJsonResponse<BannerAdminPayload>(
+        response,
+        "Unable to save banner settings."
+      );
 
       if (!response.ok || !payload.ok || !payload.banner) {
         throw new Error(payload.error ?? "Unable to save banner settings.");
@@ -378,11 +403,10 @@ export function AdminConversionsDashboard({
     void (async () => {
       try {
         const response = await fetch("/admin/api/coupons");
-        const payload = (await response.json()) as {
-          ok?: boolean;
-          coupons?: ManagedCoupon[];
-          error?: string;
-        };
+        const payload = await readJsonResponse<CouponAdminPayload>(
+          response,
+          "Unable to load coupons."
+        );
 
         if (cancelled) {
           return;
@@ -411,11 +435,10 @@ export function AdminConversionsDashboard({
     void (async () => {
       try {
         const response = await fetch("/admin/api/banner");
-        const payload = (await response.json()) as {
-          ok?: boolean;
-          banner?: ManagedTopBanner;
-          error?: string;
-        };
+        const payload = await readJsonResponse<BannerAdminPayload>(
+          response,
+          "Unable to load banner settings."
+        );
 
         if (cancelled) {
           return;

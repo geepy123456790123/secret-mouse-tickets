@@ -12,6 +12,9 @@ const { d1, r2 } = hostingConfig;
 const localBindingConfig = {
   main: "./worker/index.ts",
   compatibility_flags: ["nodejs_compat"],
+  workflows: [{ name: "secret-mouse-ticket-quotes", binding: "TICKET_QUOTES", class_name: "TicketQuoteWorkflow" }],
+  // Explicitly clear deployed schedules; quotes are collected on demand only.
+  triggers: { crons: [] },
   d1_databases: d1
     ? [
         {

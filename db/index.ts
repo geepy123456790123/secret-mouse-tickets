@@ -65,6 +65,10 @@ async function createSchema() {
     db.prepare(
       "CREATE TABLE IF NOT EXISTS site_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"
     ),
+    db.prepare(
+      "CREATE TABLE IF NOT EXISTS ticket_quote_cache (cache_key TEXT PRIMARY KEY, quote_json TEXT NOT NULL, expires_at TEXT NOT NULL)"
+    ),
+    db.prepare("CREATE TABLE IF NOT EXISTS ticket_quote_progress (lead_id TEXT NOT NULL, source TEXT NOT NULL, stage TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (lead_id, source))"),
   ]);
 
   const columns = await db.prepare("PRAGMA table_info(events)").all<{ name: string }>();
@@ -116,6 +120,8 @@ async function createSchema() {
   const leadColumns = await db.prepare("PRAGMA table_info(leads)").all<{ name: string }>();
   const existingLeadColumns = new Set(leadColumns.results?.map((column) => column.name) ?? []);
   const attributionColumns = [
+    ["first_park_date", "TEXT"],
+    ["ticket_comparison_json", "TEXT"],
     ["visit_id", "TEXT"],
     ["session_id", "TEXT"],
     ["visitor_id", "TEXT"],

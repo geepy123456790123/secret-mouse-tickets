@@ -10,13 +10,15 @@ type LeadWithEvent = {
   event_id: number;
   event_page_url: string;
   fbclid: string | null;
+  first_park_date: string | null;
+  ticket_comparison_json: string | null;
 };
 
 export async function POST(request: Request) {
   try {
     await ensureDatabase();
     const db = getRawDb();
-    const body = (await request.json()) as { leadId?: string; couponCode?: string };
+    const body = (await request.json()) as { leadId?: string; couponCode?: string; email?: string };
     const leadId = body.leadId?.trim();
 
     if (!leadId) {
@@ -25,7 +27,7 @@ export async function POST(request: Request) {
 
     const lead = await db
       .prepare(
-        "SELECT leads.id AS lead_id, leads.email AS email, leads.theme_park_days, leads.fbclid AS fbclid, events.id AS event_id, events.event_page_url AS event_page_url FROM leads JOIN events ON events.id = leads.matched_event_id WHERE leads.id = ? AND leads.status = 'matched' LIMIT 1"
+        "SELECT leads.id AS lead_id, leads.email AS email, leads.theme_park_days, leads.first_park_date, leads.ticket_comparison_json, leads.fbclid AS fbclid, events.id AS event_id, events.event_page_url AS event_page_url FROM leads JOIN events ON events.id = leads.matched_event_id WHERE leads.id = ? AND leads.status = 'matched' LIMIT 1"
       )
       .bind(leadId)
       .first<LeadWithEvent>();
@@ -33,6 +35,18 @@ export async function POST(request: Request) {
     if (!lead) {
       return Response.json({ error: "This offer is no longer available." }, { status: 404 });
     }
+    if (lead.first_park_date) {
+      const comparison = JSON.parse(lead.ticket_comparison_json ?? "null");
+      if (!comparison || !Number.isFinite(Date.parse(comparison.expiresAt)) || Date.parse(comparison.expiresAt) <= Date.now() || !Number.isSafeInteger(comparison.netSavingsCents) || comparison.netSavingsCents <= 0) {
+        return Response.json({ error: "Please search again to refresh your ticket prices before continuing." }, { status: 409 });
+      }
+    }
+    const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : lead.email;
+    if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return Response.json({ error: "Enter a valid email for your Disney purchase link." }, { status: 400 });
+    }
+    await db.prepare("UPDATE leads SET email = ? WHERE id = ?").bind(email, leadId).run();
+    lead.email = email;
 
     const paidToday = await db
       .prepare("SELECT COUNT(*) AS count FROM orders WHERE status = 'paid' AND substr(paid_at, 1, 10) = ?")

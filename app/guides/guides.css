@@ -1,0 +1,43 @@
+.ticket-guides .guide-paper { max-width: 850px; margin: 28px auto 48px; padding: 48px 60px; background: #fff; border: 1px solid #e7e0ee; border-radius: 24px; box-shadow: 0 12px 40px #25123908; }
+.ticket-guides .guide-breadcrumb { display:flex; flex-wrap:wrap; gap: 10px; margin-bottom: 36px; font-size: 13px; color:#655b70; }
+.ticket-guides .guide-eyebrow { font-size: 12px; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; color: #6a46af; margin:0 0 14px; }
+.ticket-guides h1 { font-size: clamp(32px, 4.4vw, 48px); line-height: 1.12; letter-spacing: -.035em; margin: 0 0 18px; }
+.ticket-guides .guide-byline { font-size: 12px; color: #6c6277; margin: 0 0 24px; }
+.ticket-guides .guide-intro { font-size: 18px; line-height: 1.8; color: #51475c; }
+.ticket-guides .guide-contents { margin: 32px 0 40px; background:#f6f2fb; border-radius: 16px; padding: 24px 28px; }
+.ticket-guides h2 { font-size: 25px; line-height:1.3; letter-spacing:-.02em; margin: 0 0 18px; }
+.ticket-guides .guide-contents h2 { font-size: 16px; margin-bottom:12px; }
+.ticket-guides .guide-contents ol { list-style:none; padding:0; display:grid; gap:10px; font-size:14px; line-height:1.6; }
+.ticket-guides a:not(.marketing-brand):focus-visible { outline:3px solid #8b61cd; outline-offset:5px; }
+.ticket-guides .guide-body section { margin: 0 0 38px; scroll-margin-top: 24px; }
+.ticket-guides .guide-body p, .ticket-guides .guide-body li { font-size:16px; line-height:1.85; color:#51475c; }
+.ticket-guides .guide-body p { margin:0 0 17px; }
+.ticket-guides .guide-body ul { list-style:disc; padding-left:24px; margin:16px 0; }
+.ticket-guides .guide-body li { padding-left:4px; margin-bottom:8px; }
+.ticket-guides .guide-source a, .ticket-guides .guide-contents a { color:#65409f; text-decoration:underline; text-underline-offset:4px; }
+.ticket-guides .guide-body .guide-source { font-size:14px; }
+.ticket-guides .guide-cta { padding:30px; background:#f5effb; border-radius:18px; margin:40px 0; }
+.ticket-guides .guide-cta p { color:#51475c; font-size:15px; line-height:1.7; margin-bottom:20px; }
+.ticket-guides .guide-cta > a { display:inline-flex; background:#6841a5; color:white; padding:13px 22px; border-radius:12px; font-weight:700; }
+.ticket-guides .guide-cta .guide-disclosure { font-size:12px; margin:20px 0 0; }
+.ticket-guides .guide-related { display:grid; gap:16px; border-top:1px solid #e7e0ee; padding-top:28px; }
+.ticket-guides .guide-related h2 { font-size:19px; margin:0; }
+.ticket-guides .guide-related a { color:#65409f; font-size:15px; line-height:1.5; text-decoration:underline; text-underline-offset:4px; }
+.ticket-guides .guide-cards { display:grid; gap:22px; margin:36px 0; }
+.ticket-guides .guide-cards article { padding:26px; border:1px solid #e6deef; border-radius:16px; }
+.ticket-guides .guide-cards article:first-child { background:#f6f2fb; }
+.ticket-guides .guide-cards h2 { font-size:25px; }
+.ticket-guides .guide-cards p:not(.guide-eyebrow) { color:#51475c; font-size:15px; line-height:1.8; margin:14px 0; }
+.ticket-guides .guide-read { color:#65409f; font-weight:700; font-size:14px; }
+@media(max-width:640px) {
+  .ticket-guides .guide-paper { margin:16px 14px 30px; padding:28px 22px; border-radius:18px; }
+  .ticket-guides .guide-breadcrumb { margin-bottom:26px; }
+  .ticket-guides .guide-intro { font-size:17px; }
+  .ticket-guides .guide-contents { padding:20px; }
+  .ticket-guides h2 { font-size:23px; }
+  .ticket-guides .guide-cta, .ticket-guides .guide-cards article { padding:22px; }
+}
+.ticket-guides .guide-artwork { display:block; overflow:hidden; border-radius:16px; background:#f5e8d6; }
+.ticket-guides .guide-artwork img { display:block; width:100%; height:auto; aspect-ratio:3/2; }
+.ticket-guides .guide-heading + .guide-artwork { margin-top:28px; }
+.ticket-guides .guide-cards .guide-artwork { margin-bottom:24px; }

@@ -1,5 +1,5 @@
 import { getRawDb } from "@/db";
-import { priceForCoupon } from "@/lib/coupons";
+import { PRICE_CENTS, priceForCoupon } from "@/lib/coupons";
 import { buildCheckoutReminderEmail, sendEmail } from "@/lib/email";
 import type { EventRecord } from "@/lib/eligibility";
 
@@ -24,6 +24,12 @@ type PendingReminderOrder = EventRecord & {
 
 type ReminderStage = "2h" | "24h";
 
+type MatchedLeadWithoutOrder = {
+  lead_id: string;
+  event_id: number;
+  created_at: string;
+};
+
 export async function sendPendingCheckoutReminders({
   db,
   origin,
@@ -34,6 +40,11 @@ export async function sendPendingCheckoutReminders({
   limit?: number;
 }) {
   const comebackAmountCents = await priceForCoupon(db, CHECKOUT_REMINDER_COUPON_CODE);
+  const createdReminderOrders = await ensureReminderOrdersForMatchedLeads({
+    db,
+    origin,
+    limit,
+  });
 
   const firstReminderCandidates = await loadFirstReminderCandidates(db, limit);
   const firstReminderResults = await processReminderStage({
@@ -58,6 +69,7 @@ export async function sendPendingCheckoutReminders({
 
   return {
     ok: true as const,
+    createdReminderOrders,
     considered: firstReminderCandidates.length + secondReminderCandidates.length,
     sent: firstReminderResults.sent + secondReminderResults.sent,
     failed: firstReminderResults.failed + secondReminderResults.failed,
@@ -65,6 +77,63 @@ export async function sendPendingCheckoutReminders({
     firstReminder: firstReminderResults,
     secondReminder: secondReminderResults,
   };
+}
+
+async function ensureReminderOrdersForMatchedLeads({
+  db,
+  origin,
+  limit,
+}: {
+  db: Db;
+  origin: string;
+  limit: number;
+}) {
+  const rows = await db
+    .prepare(
+      `SELECT
+        leads.id AS lead_id,
+        leads.matched_event_id AS event_id,
+        leads.created_at
+      FROM leads
+      WHERE leads.status = 'matched'
+        AND leads.matched_event_id IS NOT NULL
+        AND trim(leads.email) != ''
+        AND datetime(leads.created_at) <= datetime('now', ?)
+        AND NOT EXISTS (
+          SELECT 1
+          FROM orders
+          WHERE orders.lead_id = leads.id
+        )
+      ORDER BY datetime(leads.created_at) ASC
+      LIMIT ?`
+    )
+    .bind(`-${CHECKOUT_REMINDER_DELAY_HOURS} hours`, limit)
+    .all<MatchedLeadWithoutOrder>();
+
+  const leads = rows.results ?? [];
+
+  for (const lead of leads) {
+    const orderId = crypto.randomUUID();
+
+    await db
+      .prepare(
+        "INSERT INTO orders (id, lead_id, event_id, amount_cents, coupon_code, square_payment_link_id, square_order_id, checkout_url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+      )
+      .bind(
+        orderId,
+        lead.lead_id,
+        lead.event_id,
+        PRICE_CENTS,
+        null,
+        null,
+        null,
+        `${origin}/checkout/${orderId}`,
+        lead.created_at
+      )
+      .run();
+  }
+
+  return leads.length;
 }
 
 async function loadFirstReminderCandidates(db: Db, limit: number) {

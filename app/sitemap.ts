@@ -1,9 +1,17 @@
 import type { MetadataRoute } from "next";
+import { ticketGuides, guidesCheckedDate } from "@/lib/ticket-guides";
 
 const siteUrl = "https://secretmousetickets.com";
 
 export default function sitemap(): MetadataRoute.Sitemap {
   return [
+    { url: `${siteUrl}/guides`, lastModified: new Date(guidesCheckedDate), changeFrequency: "monthly", priority: 0.8 },
+    ...ticketGuides.map((guide) => ({
+      url: `${siteUrl}/guides/${guide.slug}`,
+      lastModified: new Date(guidesCheckedDate),
+      changeFrequency: "monthly" as const,
+      priority: 0.8,
+    })),
     {
       url: siteUrl,
       lastModified: new Date(),

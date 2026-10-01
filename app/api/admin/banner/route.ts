@@ -24,7 +24,10 @@ export async function PATCH(request: Request) {
     return Response.json({ ok: true, banner });
   } catch (error) {
     return Response.json(
-      { error: error instanceof Error ? error.message : "Unable to save banner settings." },
+      {
+        ok: false,
+        error: error instanceof Error ? error.message : "Unable to save banner settings.",
+      },
       { status: 400 }
     );
   }

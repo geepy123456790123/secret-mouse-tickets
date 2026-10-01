@@ -55,8 +55,6 @@ function normalizeEnabled(value: string | null | undefined, fallback: boolean) {
 
 export async function getTopBannerSettings(): Promise<TopBannerSettings> {
   try {
-    await ensureDatabase();
-
     const rows = await getRawDb()
       .prepare(
         `SELECT key, value FROM site_settings WHERE key IN (?, ?, ?, ?, ?, ?)`
@@ -102,8 +100,9 @@ export async function saveTopBannerSettings(
 ): Promise<TopBannerSettings> {
   await ensureDatabase();
 
+  const current = await getTopBannerSettings();
   const next = {
-    ...(await getTopBannerSettings()),
+    ...current,
     ...input,
   };
 
@@ -117,38 +116,44 @@ export async function saveTopBannerSettings(
     DEFAULT_TOP_BANNER_SETTINGS.highlightColor
   );
 
-  await getRawDb().batch([
-    getRawDb()
-      .prepare(
-        "INSERT INTO site_settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP"
+  const db = getRawDb();
+  const changedSettings: Array<[string, string]> = [
+    [TOP_BANNER_SETTING_KEYS.enabled, next.enabled ? "1" : "0"],
+    [TOP_BANNER_SETTING_KEYS.prefix, next.prefix],
+    [TOP_BANNER_SETTING_KEYS.highlight, next.highlight],
+    [TOP_BANNER_SETTING_KEYS.suffix, next.suffix],
+    [TOP_BANNER_SETTING_KEYS.textColor, next.textColor],
+    [TOP_BANNER_SETTING_KEYS.highlightColor, next.highlightColor],
+  ].filter(([key, value]) => {
+    switch (key) {
+      case TOP_BANNER_SETTING_KEYS.enabled:
+        return value !== (current.enabled ? "1" : "0");
+      case TOP_BANNER_SETTING_KEYS.prefix:
+        return value !== current.prefix;
+      case TOP_BANNER_SETTING_KEYS.highlight:
+        return value !== current.highlight;
+      case TOP_BANNER_SETTING_KEYS.suffix:
+        return value !== current.suffix;
+      case TOP_BANNER_SETTING_KEYS.textColor:
+        return value !== current.textColor;
+      case TOP_BANNER_SETTING_KEYS.highlightColor:
+        return value !== current.highlightColor;
+      default:
+        return false;
+    }
+  });
+
+  if (changedSettings.length > 0) {
+    await db.batch(
+      changedSettings.map(([key, value]) =>
+        db
+          .prepare(
+            "INSERT INTO site_settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP"
+          )
+          .bind(key, value)
       )
-      .bind(TOP_BANNER_SETTING_KEYS.enabled, next.enabled ? "1" : "0"),
-    getRawDb()
-      .prepare(
-        "INSERT INTO site_settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP"
-      )
-      .bind(TOP_BANNER_SETTING_KEYS.prefix, next.prefix),
-    getRawDb()
-      .prepare(
-        "INSERT INTO site_settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP"
-      )
-      .bind(TOP_BANNER_SETTING_KEYS.highlight, next.highlight),
-    getRawDb()
-      .prepare(
-        "INSERT INTO site_settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP"
-      )
-      .bind(TOP_BANNER_SETTING_KEYS.suffix, next.suffix),
-    getRawDb()
-      .prepare(
-        "INSERT INTO site_settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP"
-      )
-      .bind(TOP_BANNER_SETTING_KEYS.textColor, next.textColor),
-    getRawDb()
-      .prepare(
-        "INSERT INTO site_settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP"
-      )
-      .bind(TOP_BANNER_SETTING_KEYS.highlightColor, next.highlightColor),
-  ]);
+    );
+  }
 
   return next;
 }

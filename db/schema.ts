@@ -39,6 +39,8 @@ export const leads = sqliteTable("leads", {
   id: text("id").primaryKey(),
   visitStartDate: text("visit_start_date").notNull(),
   visitEndDate: text("visit_end_date").notNull(),
+  firstParkDate: text("first_park_date"),
+  ticketComparisonJson: text("ticket_comparison_json"),
   themeParkDays: integer("theme_park_days").notNull(),
   parkHopper: integer("park_hopper").notNull().default(0),
   guests10Plus: integer("guests_10_plus").notNull(),
@@ -62,6 +64,12 @@ export const leads = sqliteTable("leads", {
   fbclid: text("fbclid"),
   msclkid: text("msclkid"),
   createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+});
+
+export const ticketQuoteCache = sqliteTable("ticket_quote_cache", {
+  cacheKey: text("cache_key").primaryKey(),
+  quoteJson: text("quote_json").notNull(),
+  expiresAt: text("expires_at").notNull(),
 });
 
 export const visits = sqliteTable(

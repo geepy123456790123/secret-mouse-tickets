@@ -1,10 +1,14 @@
 /** Cloudflare Worker entry point for the vinext-starter template. */
 import { handleImageOptimization, DEFAULT_DEVICE_SIZES, DEFAULT_IMAGE_SIZES } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
+export { TicketQuoteWorkflow } from "./ticket-quote-workflow";
+import { warmTicketQuotes } from "./warm-ticket-quotes";
+import type { TicketQuoteJob } from "./ticket-quote-workflow";
 
 interface Env {
   ASSETS: Fetcher;
   DB: D1Database;
+  TICKET_QUOTES: Workflow<TicketQuoteJob>;
   ADMIN_INGEST_TOKEN?: string;
   IMAGES: {
     input(stream: ReadableStream): {
@@ -30,6 +34,9 @@ const SCRAPE_TOTAL_PAGES = 15;
 // const imageConfig: ImageConfig = { dangerouslyAllowSVG: true };
 
 const worker = {
+  async scheduled(controller: { scheduledTime: number }, env: Env) {
+    await warmTicketQuotes(env, controller.scheduledTime);
+  },
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
 

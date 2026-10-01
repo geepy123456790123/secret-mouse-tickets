@@ -11,7 +11,6 @@ import {
   Mail,
   Quote,
   Search,
-  Sparkles,
 } from "lucide-react";
 import { FormEvent, ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { addDays, formatDate } from "@/lib/dates";
@@ -19,7 +18,7 @@ import { MarketingHeader } from "@/components/marketing-header";
 import { homeFaqItems as faqItems } from "@/lib/homepage-copy";
 import { SiteFooter } from "@/components/site-footer";
 import type { TopBannerSettings } from "@/lib/site-settings";
-import type { TicketOfferPreview } from "@/lib/ticket-offers";
+import type { TicketComparison } from "@/lib/ticket-quotes";
 import { SupportChat } from "./support-chat";
 
 type EventSummary = {
@@ -29,13 +28,17 @@ type EventSummary = {
   eventEndDate: string;
   validStartDate: string;
   validEndDate: string;
-  ticketOfferPreview: TicketOfferPreview | null;
+
 };
 
 type EligibilityResult =
   | {
       outcome: "matched";
       leadId: string;
+      comparison: TicketComparison | null;
+      quoteStatus: "pending" | "ready" | "unavailable";
+      progress?: number;
+      progressLabel?: string;
       event: EventSummary;
     }
   | {
@@ -68,8 +71,8 @@ type PartnerLanding = {
 };
 
 const defaultForm = {
-  visitStartDate: "2026-09-15",
-  visitEndDate: "2026-09-18",
+  visitStartDate: "",
+  visitEndDate: "",
   themeParkDays: 3,
   guests10Plus: 2,
   guests3To9: 1,
@@ -113,6 +116,41 @@ export function HomePageClient({
   const [error, setError] = useState("");
   const [couponCode, setCouponCode] = useState(partnerLanding?.couponCode ?? "");
   const matchCardRef = useRef<HTMLElement | null>(null);
+  const matchedLeadId = result?.outcome === "matched" ? result.leadId : null;
+  const pendingLeadId = result?.outcome === "matched" && result.quoteStatus === "pending" ? result.leadId : null;
+
+  useEffect(() => {
+    if (!pendingLeadId) return;
+    const controller = new AbortController();
+    const started = Date.now();
+    let timer: ReturnType<typeof setTimeout>;
+    let failures = 0;
+    const update = (quoteStatus: "pending" | "ready" | "unavailable", comparison: TicketComparison | null = null) => {
+      if (controller.signal.aborted) return;
+      setResult(current => current?.outcome === "matched" && current.leadId === pendingLeadId
+        ? { ...current, quoteStatus, comparison } : current);
+    };
+    const poll = async () => {
+      if (Date.now() - started > 5 * 60 * 1000) { update("unavailable"); return; }
+      try {
+        const response = await fetch(`/api/ticket-quote?leadId=${encodeURIComponent(pendingLeadId)}`, {
+          cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
+        });
+        if (!response.ok) throw new Error("Price status unavailable");
+        const payload = await response.json() as { quoteStatus: "pending" | "ready" | "unavailable"; comparison: TicketComparison | null; progress?: number; progressLabel?: string };
+        failures = 0;
+        if (payload.quoteStatus !== "pending") { update(payload.quoteStatus, payload.comparison); return; }
+        if (!controller.signal.aborted) setResult(current => current?.outcome === "matched" && current.leadId === pendingLeadId
+          ? { ...current, progress: Math.max(current.progress ?? 0, payload.progress ?? 0), progressLabel: payload.progressLabel } : current);
+      } catch {
+        if (controller.signal.aborted) return;
+        if (++failures >= 5) { update("unavailable"); return; }
+      }
+      if (!controller.signal.aborted) timer = setTimeout(poll, 2500);
+    };
+    timer = setTimeout(poll, 1500);
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [pendingLeadId]);
 
   const totalGuests = useMemo(
     () => Number(form.guests10Plus) + Number(form.guests3To9),
@@ -134,7 +172,7 @@ export function HomePageClient({
   }, [partnerLanding]);
 
   useEffect(() => {
-    if (result?.outcome !== "matched") return;
+    if (!matchedLeadId) return;
 
     const handle = window.setTimeout(() => {
       window.requestAnimationFrame(() => {
@@ -147,7 +185,7 @@ export function HomePageClient({
     }, 100);
 
     return () => window.clearTimeout(handle);
-  }, [result]);
+  }, [matchedLeadId]);
 
   function updateVisitStartDate(visitStartDate: string) {
     setForm((current) => ({
@@ -165,21 +203,24 @@ export function HomePageClient({
     setResult(null);
     setStatus("checking");
 
-    const response = await fetch("/api/eligibility", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...form, attribution: getAttribution(partnerLanding) }),
-    });
-
-    const payload = (await response.json()) as EligibilityResult & { error?: string };
-    setStatus("idle");
-
-    if (!response.ok) {
-      setError(payload.error ?? "Unable to check these dates right now.");
-      return;
+    try {
+      const response = await fetch("/api/eligibility", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...form, firstParkDate: form.visitStartDate, attribution: getAttribution(partnerLanding) }),
+        signal: AbortSignal.timeout(15000),
+      });
+      const payload = await response.json() as EligibilityResult & { error?: string };
+      if (!response.ok) {
+        setError(payload.error ?? "Unable to search right now.");
+        return;
+      }
+      setResult(payload);
+    } catch {
+      setError("We couldn’t finish your ticket search. Please try again.");
+    } finally {
+      setStatus("idle");
     }
-
-    setResult(payload);
   }
 
   async function startCheckout() {
@@ -187,23 +228,30 @@ export function HomePageClient({
       return;
     }
 
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
+      setError("Enter your email so we can deliver your Disney purchase link.");
+      return;
+    }
     setError("");
     setStatus("checkout");
 
-    const response = await fetch("/api/checkout", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ leadId: result.leadId, couponCode }),
-    });
-    const payload = (await response.json()) as { checkoutUrl?: string; error?: string };
-
-    if (!response.ok || !payload.checkoutUrl) {
+    try {
+      const response = await fetch("/api/checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ leadId: result.leadId, couponCode, email: form.email }),
+      });
+      const payload = await response.json() as { checkoutUrl?: string; error?: string };
+      if (!response.ok || !payload.checkoutUrl) {
+        setError(payload.error ?? "Checkout is unavailable right now.");
+        return;
+      }
+      window.location.href = payload.checkoutUrl;
+    } catch {
+      setError("Checkout could not be opened. Please try again.");
+    } finally {
       setStatus("idle");
-      setError(payload.error ?? "Checkout is unavailable right now.");
-      return;
     }
-
-    window.location.href = payload.checkoutUrl;
   }
 
   return (
@@ -235,6 +283,7 @@ export function HomePageClient({
             </div>
           ) : null}
           <div className="hero-copy">
+            <a className="founder-eyebrow" href="#founders"><Image src="/grant-kristen-family-pixar-pier.jpg" alt="" width={42} height={42} unoptimized />Hi, we&apos;re Grant &amp; Kristen.</a>
             <h1>More Disney magic.<br /><span>Less ticket guesswork.</span></h1>
             <p className="hero-description">
               Save up to 20% off Disney&apos;s normal ticket prices with Group &amp; Convention offers matched to your dates.
@@ -259,21 +308,22 @@ export function HomePageClient({
         <div className="hero-checker">
           <form
             onSubmit={submitForm}
+            onChange={() => setResult(null)}
             id="check-dates"
             className="date-checker"
           >
             <div className="checker-heading">
-              <h2>Find an offer for your trip</h2>
+              <h2>Find discounted Disney tickets for my dates</h2>
               <span className="rounded-full border-[3px] border-[#120f17] bg-[#d8c6ff] px-3 py-1 text-sm font-bold">
                 {totalGuests} guests
               </span>
             </div>
 
-            <p className="checker-intro">Free date check · No payment details needed</p>
+            <p className="checker-intro">Free search · No email or payment details needed</p>
 
-            <div className="checker-fields">
+            <fieldset disabled={status !== "idle"} className="checker-fields min-w-0">
               <label className="grid gap-2 text-sm font-bold">
-                Visit Start Date
+                First park day
                 <input
                   type="date"
                   required
@@ -283,20 +333,22 @@ export function HomePageClient({
                 />
               </label>
               <label className="grid gap-2 text-sm font-bold">
-                Visit End Date
+                Last park day
                 <input
                   type="date"
                   required
+                  min={form.visitStartDate}
                   value={form.visitEndDate}
                   onChange={(event) => setForm({ ...form, visitEndDate: event.target.value })}
                   className="h-12 rounded-[14px] border-[3px] border-[#120f17] bg-[#fffaf0] px-3 text-base font-black"
                 />
               </label>
               <label className="grid gap-2 text-sm font-bold">
-                Theme Park Days
+                Ticket days
                 <input
                   type="number"
-                  min="1"
+                  min="2"
+                  max="10"
                   required
                   value={form.themeParkDays}
                   onChange={(event) =>
@@ -306,10 +358,11 @@ export function HomePageClient({
                 />
               </label>
               <label className="grid gap-2 text-sm font-bold">
-                Guests Ages 10+
+                Adults (ages 10+)
                 <input
                   type="number"
                   min="0"
+                  max="9"
                   required
                   value={form.guests10Plus}
                   onChange={(event) =>
@@ -319,10 +372,11 @@ export function HomePageClient({
                 />
               </label>
               <label className="grid gap-2 text-sm font-bold">
-                Guests Ages 3-9
+                Children (ages 3–9)
                 <input
                   type="number"
                   min="0"
+                  max="9"
                   required
                   value={form.guests3To9}
                   onChange={(event) =>
@@ -331,25 +385,7 @@ export function HomePageClient({
                   className="h-12 rounded-[14px] border-[3px] border-[#120f17] bg-[#fffaf0] px-3 text-base font-semibold"
                 />
               </label>
-              <label className="grid gap-2 text-sm font-bold">
-                Email
-                <span className="relative">
-                  <Mail
-                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#5d45b5]"
-                    size={18}
-                    aria-hidden="true"
-                  />
-                  <input
-                    type="email"
-                    required
-                    value={form.email}
-                    onChange={(event) => setForm({ ...form, email: event.target.value })}
-                    className="h-12 w-full rounded-[14px] border-[3px] border-[#120f17] bg-[#fffaf0] px-10 text-base font-semibold"
-                    placeholder="you@example.com"
-                  />
-                </span>
-              </label>
-            </div>
+            </fieldset>
 
             <button
               type="submit"
@@ -357,10 +393,11 @@ export function HomePageClient({
               className="mt-5 inline-flex h-[52px] w-full items-center justify-center gap-2 rounded-[16px] border-4 border-[#120f17] bg-[#ffbd38] px-5 text-lg font-bold text-[#120f17] shadow-[5px_5px_0_#120f17] transition hover:-translate-y-0.5 hover:shadow-[7px_7px_0_#120f17] disabled:cursor-not-allowed disabled:opacity-70"
             >
               <Search size={20} aria-hidden="true" />
-              {status === "checking" ? "Checking dates..." : "Check my dates — free"}
+              {status === "checking" ? "Checking your dates…" : "Find my Disney ticket offer"}
             </button>
+            {status === "checking" && <p role="status" className="mt-3 text-center text-sm">Finding offers for your dates…</p>}
             <p className="mt-3 text-center text-sm font-bold leading-6 text-[#3e304d]">
-              If you match, choose whether to get your Disney purchase link for {PRICE_LABEL}. No subscription.
+              Ticket days are the number of days you’ll visit a park between these dates. Compare 2–10 day tickets for one park per day. Children under 3 don’t need tickets. Our {PRICE_LABEL} fee applies only if you continue.
             </p>
           </form>
 
@@ -384,44 +421,42 @@ export function HomePageClient({
               <div className="relative z-10">
               <p className="inline-flex items-center gap-2 rounded-full border-[3px] border-[#120f17] bg-white px-3 py-2 text-sm font-bold text-[#5d45b5]">
                 <BadgeCheck size={17} aria-hidden="true" />
-                Match found
+                Disney ticket offer
               </p>
               <h2 className="mt-4 text-2xl font-bold leading-tight sm:text-3xl">
-                We found an offer for your dates.
+                We found a Disney ticket offer for your dates.
               </h2>
 
-              <div className="mt-4 rounded-[18px] border-[3px] border-[#120f17] bg-white p-4">
-                <p className="text-sm font-black uppercase text-[#5d45b5]">Your matched offer</p>
-                <p className="mt-1 text-lg font-black leading-6 text-[#120f17]">
-                  {result.event.infoBannerFirst}
-                </p>
-                <p className="mt-2 text-sm font-semibold leading-6 text-[#3e304d]">
-                  Tickets available through this link are valid from {" "}
-                  <span className="font-black text-[#120f17]">
-                    {formatDate(result.event.validStartDate)}
-                  </span>{" "}
-                  to {" "}
-                  <span className="font-black text-[#120f17]">
-                    {formatDate(result.event.validEndDate)}
-                  </span>
-                  .
-                </p>
-              </div>
-
-              {result.event.ticketOfferPreview && (
-                <TicketOfferExamples preview={result.event.ticketOfferPreview} />
+              {result.comparison ? <TicketPriceComparison comparison={result.comparison} /> : result.quoteStatus === "pending" ? (
+                <div className="mt-4 rounded-[18px] border-[3px] border-[#120f17] bg-white p-4" role="status" aria-live="polite">
+                  <p className="flex items-center gap-3 font-bold"><span aria-hidden="true" className="h-5 w-5 shrink-0 animate-spin rounded-full border-[3px] border-[#efe8ff] border-t-[#5d45b5] motion-reduce:animate-none" />Checking Disney prices for your party…</p>
+                  <div className="ticket-price-progress" role="progressbar" aria-label="Disney price verification" aria-valuemin={0} aria-valuemax={100} aria-valuenow={result.progress ?? 0} aria-valuetext={result.progressLabel ?? "Connecting to Disney"}>
+                    <div className="ticket-price-progress-fill" style={{ width: `${Math.max(5, result.progress ?? 0)}%` }} />
+                  </div>
+                  <p className="mt-2 text-sm font-semibold">{result.progressLabel ?? "Connecting to Disney’s ticket prices…"}</p>
+                  <p className="mt-2 text-sm">Your comparison will appear here automatically. We’re confirming both ticket prices and taxes before you decide whether to continue.</p>
+                </div>
+              ) : (
+                <div className="mt-4 rounded-[18px] border-[3px] border-[#120f17] bg-white p-4" role="status">
+                  <p className="font-bold">Your dates match an offer, but we couldn’t confirm the exact ticket prices.</p>
+                  <p className="mt-2 text-sm">Please search again to see a verified comparison before you pay.</p>
+                </div>
               )}
 
-              <div className="mt-4 grid gap-3 sm:grid-cols-3">
+              {result.comparison && result.comparison.netSavingsCents > 0 && <>
+              <div className="mt-4 grid grid-cols-1 gap-3">
                 <MatchStep number="1" text={`Pay our one-time ${PRICE_LABEL} matching fee.`} />
                 <MatchStep number="2" text="Receive your matched Disney sale-page link by email." />
                 <MatchStep number="3" text="Buy your park tickets directly from Disney." />
               </div>
 
-              <div className="savings-guarantee savings-guarantee-compact">
-                <ShieldCheck size={23} aria-hidden="true" />
-                <div><strong>Your savings are guaranteed.</strong><p>Come out ahead after our fee, or get your service fee back. <Link href="/terms-of-service">See details</Link>.</p></div>
-              </div>
+              <label className="mt-5 grid gap-2 text-sm font-bold">
+                Email for your Disney purchase link
+                <input type="email" autoComplete="email" required value={form.email}
+                  onChange={(event) => setForm({ ...form, email: event.target.value })}
+                  className="h-12 w-full rounded-[14px] border-[3px] border-[#120f17] bg-white px-3 text-base"
+                  placeholder="you@example.com" />
+              </label>
               <div className="mt-5 grid gap-3 sm:grid-cols-[1fr_auto]">
                 <label className="grid gap-2 text-sm font-bold">
                   Coupon Code
@@ -445,6 +480,7 @@ export function HomePageClient({
               <p className="mt-3 text-center text-xs font-bold leading-5 text-[#3e304d]">
                 One-time fee. No subscription. Secure payment through Square or PayPal.
               </p>
+              </>}
               </div>
             </section>
           )}
@@ -461,12 +497,27 @@ export function HomePageClient({
         </div>
       </section>
 
+      <section id="founders" className="founder-section" aria-labelledby="founder-heading">
+        <div className="section-container founder-layout">
+          <div className="founder-family-photo">
+            <Image src="/grant-kristen-family-pixar-pier.jpg" alt="Grant and Kristen with their two daughters at Pixar Pier in Disney California Adventure" width={2160} height={1440} unoptimized />
+          </div>
+          <div className="founder-copy">
+            <p className="section-label">The family behind the search</p>
+            <h2 id="founder-heading">We found these offers for our family. Now we look for yours.</h2>
+            <p>We&apos;re Grant and Kristen—healthcare professionals, parents of two, and longtime Disney World visitors. We discovered Disney&apos;s Group &amp; Convention ticket offers through conferences and continuing education events at Disney World that we frequently attend for work. We&apos;ve used these special ticket offers, available for specific park visit dates, to help our family and friends save on park tickets and want to help you do the same.</p>
+            <p>We built Secret Mouse Tickets to find offers that match your travel dates. Searching is free. If we find a match, you&apos;ll see the ticket prices and estimated savings after our {PRICE_LABEL} fee before deciding whether to continue. If you do, we email you the offer link and you buy your tickets directly from Disney.</p>
+            <a href="#check-dates" className="founder-link">See if your dates match <Search size={18} aria-hidden="true" /></a>
+          </div>
+        </div>
+      </section>
+
       <section className="how-section" id="how-it-works">
         <div className="section-container">
           <div className="section-heading"><p className="section-label">A simpler way to plan</p><h2>From your dates to Disney&apos;s checkout.</h2></div>
           <div className="how-steps">
             <div><span className="step-number">01</span><h3>Check your dates</h3><p>Enter your travel dates and party details. We check active ticket offer windows.</p></div>
-            <div><span className="step-number">02</span><h3>Get your matched link</h3><p>If you find a match, pay a one-time {PRICE_LABEL} service fee to receive the Disney sale-page link.</p></div>
+            <div><span className="step-number">02</span><h3>Compare your ticket prices</h3><p>See your whole-party ticket prices and what you could save after our {PRICE_LABEL} fee before choosing to continue.</p></div>
             <div><span className="step-number">03</span><h3>Buy directly from Disney</h3><p>Review Disney&apos;s prices and offer terms, then purchase your park tickets on Disney&apos;s site.</p></div>
           </div>
         </div>
@@ -577,77 +628,43 @@ export function HomePageClient({
   );
 }
 
-function TicketOfferExamples({ preview }: { preview: TicketOfferPreview }) {
-  return (
-    <div className="mt-4 rounded-[18px] border-[3px] border-[#120f17] bg-[#fff7de] p-4">
-      <div className="flex items-start gap-3">
-        <Sparkles className="mt-0.5 shrink-0 text-[#5d45b5]" size={21} aria-hidden="true" />
-        <div>
-          <h3 className="text-lg font-black leading-6 text-[#120f17]">
-            Ticket price examples from your matched offer
-          </h3>
+function TicketPriceComparison({ comparison: q }: { comparison: TicketComparison }) {
+  const dollars = (cents: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(cents / 100);
+  return <div className="mt-4 rounded-[18px] border-[3px] border-[#120f17] bg-white p-4">
+    <div className="pb-4">
+      <p className="text-lg font-bold text-[#3e304d]">{q.input.ticketDays}-day tickets</p>
+      <p className="mt-1 text-sm text-[#6a6170]">1 park per day</p>
+      <dl className="mt-4 grid gap-3 text-sm leading-5">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <dt className="text-[#6a6170]">Guests ages 10+</dt>
+          <dd className="font-bold text-[#3e304d]">{q.input.adults}</dd>
         </div>
-      </div>
-
-      <div className="mt-4 grid gap-2 sm:grid-cols-2">
-        {preview.offers.slice(0, 3).map((offer) => (
-          <div
-            key={`${offer.productName}-${offer.priceCents}`}
-            className="flex min-h-[88px] flex-col rounded-[14px] border-[3px] border-[#120f17] bg-white px-3 py-3"
-          >
-            <p className="text-sm font-black leading-5 text-[#120f17]">
-              {formatOfferProductName(offer.productName)}
-            </p>
-            <p className="mt-2 text-xl font-black leading-7 text-[#5d45b5]">
-              {formatOfferPrice(offer.priceCents, offer.currency, offer.priceBasis)}
-            </p>
-          </div>
-        ))}
-        <div className="flex min-h-[88px] flex-col rounded-[14px] border-[3px] border-[#120f17] bg-white px-3 py-3">
-          <p className="text-sm font-black leading-5 text-[#120f17]">Additional Disney Magic</p>
-          <p className="mt-2 text-base font-black leading-5 text-[#5d45b5]">
-            Multi-day tickets include an extra Disney experience
-          </p>
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <dt className="text-[#6a6170]">Children ages 3–9</dt>
+          <dd className="font-bold text-[#3e304d]">{q.input.children}</dd>
         </div>
-      </div>
-
-      <p className="mt-3 text-xs font-bold leading-5 text-[#3e304d]">
-        Prices shown are current examples from this matched Disney Group &amp; Convention ticket
-        page. Review the offer&apos;s purchase requirements and park reservation rules. Prices and availability can change. Pricing checked{" "}
-        {new Intl.DateTimeFormat("en-US", {
-          month: "long",
-          day: "numeric",
-          year: "numeric",
-        }).format(new Date(preview.collectedAt))}
-        .
-      </p>
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 pt-3">
+          <dt className="text-[#6a6170]">First park day</dt>
+          <dd className="font-bold text-[#3e304d]">{formatDate(q.input.startDate)}</dd>
+        </div>
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <dt className="text-[#6a6170]">Use by</dt>
+          <dd className="font-bold text-[#3e304d]">{formatDate(q.validThrough)}</dd>
+        </div>
+      </dl>
     </div>
-  );
-}
-
-function formatOfferProductName(productName: string) {
-  return productName
-    .replace(/modal;?type=onesource/gi, "")
-    .replace(/modalitytype=onesource/gi, "")
-    .replace(/type=onesource/gi, "")
-    .replace(/[-_]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .replace(/\b\w/g, (letter) => letter.toUpperCase());
-}
-
-function formatOfferPrice(
-  priceCents: number,
-  currency: string,
-  priceBasis: "from" | "per_day" | "per_ticket"
-) {
-  const price = new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency,
-  }).format(priceCents / 100);
-  const suffix =
-    priceBasis === "per_day" ? "/Day" : priceBasis === "per_ticket" ? "/Ticket" : "";
-  return `From ${price}${suffix}`;
+    <dl className="mt-5 grid gap-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2"><dt>Disney Group &amp; Convention price</dt><dd className="text-2xl font-black text-[#5d45b5]">{dollars(q.discountedCents)}</dd></div>
+      <div className="flex flex-wrap items-baseline justify-between gap-2"><dt>Regular Disney price</dt><dd className="text-xl font-bold">{dollars(q.regularCents)}</dd></div>
+    </dl>
+    <div className="mt-5 rounded-xl bg-[#efe8ff] p-4">
+      <p className="text-xl font-black">{q.savingsCents > 0 ? `You could save ${dollars(q.savingsCents)}` : "No ticket savings for this selection"}</p>
+      <p className="mt-1 text-sm">{q.netSavingsCents > 0 ? `${dollars(q.netSavingsCents)} after our ${dollars(q.serviceFeeCents)} one-time fee.` : "This offer doesn’t save you money after our fee. Try different dates or ticket days."}</p>
+    </div>
+    <p className="mt-3 text-xs leading-5">Totals for your whole party, including Disney ticket tax. Prices checked {new Date(q.collectedAt).toLocaleString("en-US")}.</p>
+    <p className="mt-2 text-xs leading-5">Disney uses demand-based ticket pricing, so prices may fluctuate. Your final ticket price is confirmed when you purchase directly from Disney.</p>
+    <p className="mt-2 text-xs leading-5">Any coupon reduces your service fee at checkout.</p>
+  </div>;
 }
 
 function CompactBenefit({
@@ -673,11 +690,11 @@ function CompactBenefit({
 
 function MatchStep({ number, text }: { number: string; text: string }) {
   return (
-    <div className="flex items-start gap-3 rounded-[16px] border-[3px] border-[#120f17] bg-white p-3">
+    <div className="flex min-w-0 items-start gap-3 rounded-[16px] border-[3px] border-[#120f17] bg-white p-3">
       <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#8f72f2] text-sm font-black text-white">
         {number}
       </span>
-      <p className="text-sm font-bold leading-5 text-[#3e304d]">{text}</p>
+      <p className="min-w-0 flex-1 text-sm font-bold leading-5 text-[#3e304d]">{text}</p>
     </div>
   );
 }

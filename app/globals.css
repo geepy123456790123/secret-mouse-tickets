@@ -97,6 +97,7 @@ select:focus-visible {
   pointer-events: none;
   content: "";
   background: radial-gradient(circle at 18px 18px, rgba(255, 255, 255, 0.62) 0 2px, transparent 3px);
+  background-position: 0 -620px;
   background-size: 36px 36px;
 }
 
@@ -122,9 +123,8 @@ select:focus-visible {
     box-shadow: 4px 4px 0 var(--brand-black);
   }
 }
-
-@media (min-width: 640px) {
-  .brand-page::before {
-    top: 56.25vw;
-  }
-}
+/* Progress reflects completed collection stages; stripes animate while waiting. */
+.ticket-price-progress { height: 10px; margin-top: 16px; overflow: hidden; border-radius: 999px; background: #eee8f8; }
+.ticket-price-progress-fill { height: 100%; border-radius: inherit; background-color: #6744ad; background-image: linear-gradient(45deg, #ffffff30 25%, transparent 25%, transparent 50%, #ffffff30 50%, #ffffff30 75%, transparent 75%); background-size: 24px 24px; transition: width .6s ease; animation: ticket-price-stripes 1s linear infinite; }
+@keyframes ticket-price-stripes { to { background-position: 24px 0; } }
+@media (prefers-reduced-motion: reduce) { .ticket-price-progress-fill { animation: none; transition: none; } }

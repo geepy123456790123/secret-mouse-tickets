@@ -1,8 +1,9 @@
-import { compareIsoDates, isIsoDate } from "./dates";
+import { compareIsoDates, isIsoDate, todayIso } from "./dates";
 
 export type EligibilityInput = {
   visitStartDate: string;
   visitEndDate: string;
+  firstParkDate: string;
   themeParkDays: number;
   guests10Plus: number;
   guests3To9: number;
@@ -21,6 +22,7 @@ export type EventRecord = {
   destination: "disney_world" | "disneyland" | "unknown";
   ticket_prices_json: string | null;
   ticket_prices_collected_at: string | null;
+  ticket_booking_url: string | null;
 };
 
 export type ValidationResult =
@@ -36,6 +38,7 @@ export function parseEligibilityInput(payload: unknown): ValidationResult {
   const input: EligibilityInput = {
     visitStartDate: String(body.visitStartDate ?? ""),
     visitEndDate: String(body.visitEndDate ?? ""),
+    firstParkDate: String(body.firstParkDate ?? body.visitStartDate ?? ""),
     themeParkDays: Number(body.themeParkDays),
     guests10Plus: Number(body.guests10Plus),
     guests3To9: Number(body.guests3To9),
@@ -43,41 +46,42 @@ export function parseEligibilityInput(payload: unknown): ValidationResult {
   };
 
   if (!isIsoDate(input.visitStartDate) || !isIsoDate(input.visitEndDate)) {
-    return { ok: false, error: "Enter valid visit dates." };
+    return { ok: false, error: "Enter valid first and last park days." };
   }
 
   if (compareIsoDates(input.visitStartDate, input.visitEndDate) > 0) {
-    return { ok: false, error: "Visit start date must be before the end date." };
+    return { ok: false, error: "Last park day must be on or after your first park day." };
   }
 
-  if (!Number.isInteger(input.themeParkDays) || input.themeParkDays < 1) {
-    return { ok: false, error: "Theme park days must be at least 1." };
+  if (input.visitStartDate < todayIso() || !isIsoDate(input.firstParkDate) ||
+      input.firstParkDate < input.visitStartDate || input.firstParkDate > input.visitEndDate) {
+    return { ok: false, error: "Choose future park dates with your first park day within the selected date range." };
   }
 
-  if (!Number.isInteger(input.guests10Plus) || input.guests10Plus < 0) {
-    return { ok: false, error: "Guests age 10+ must be 0 or higher." };
+  if (!Number.isInteger(input.themeParkDays) || input.themeParkDays < 2 || input.themeParkDays > 10) {
+    return { ok: false, error: "Choose 2 to 10 ticket days." };
+  }
+  const availableDays = Math.round((Date.parse(input.visitEndDate) - Date.parse(input.firstParkDate)) / 86400000) + 1;
+  if (input.themeParkDays > availableDays) return { ok: false, error: "Ticket days cannot exceed the number of days between your first and last park days." };
+
+  if (!Number.isInteger(input.guests10Plus) || input.guests10Plus < 0 || input.guests10Plus > 9) {
+    return { ok: false, error: "Enter 0 to 9 guests ages 10+." };
   }
 
-  if (!Number.isInteger(input.guests3To9) || input.guests3To9 < 0) {
-    return { ok: false, error: "Guests age 3-9 must be 0 or higher." };
+  if (!Number.isInteger(input.guests3To9) || input.guests3To9 < 0 || input.guests3To9 > 9) {
+    return { ok: false, error: "Enter 0 to 9 children ages 3–9." };
   }
+  if (input.guests10Plus + input.guests3To9 === 0) return { ok: false, error: "Add at least one guest who needs a ticket." };
 
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email)) {
+  if (input.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email)) {
     return { ok: false, error: "Enter a valid email address." };
   }
 
   return { ok: true, input };
 }
 
-export function disqualificationReason(input: EligibilityInput, matchedEvent: EventRecord | null) {
+export function disqualificationReason(matchedEvent: EventRecord | null) {
   if (!matchedEvent) {
-    return "Sorry, we couldn't find any savings for your visit.";
-  }
-
-  const totalGuests = input.guests10Plus + input.guests3To9;
-  const totalTicketDays = input.themeParkDays * totalGuests;
-
-  if (totalTicketDays < 3) {
     return "Sorry, we couldn't find any savings for your visit.";
   }
 

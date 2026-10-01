@@ -63,8 +63,7 @@ function mapCoupon(row: CouponRow) {
   };
 }
 
-export async function GET() {
-  await ensureDatabase();
+async function listCoupons() {
   const rows = await getRawDb()
     .prepare(
       "SELECT id, code, discount_cents, active, max_redemptions, redemption_count, expires_at, created_at FROM coupons ORDER BY created_at DESC, code ASC"
@@ -75,6 +74,17 @@ export async function GET() {
     ok: true,
     coupons: (rows.results ?? []).map(mapCoupon),
   });
+}
+
+export async function GET() {
+  try {
+    return listCoupons();
+  } catch (error) {
+    return Response.json(
+      { ok: false, error: error instanceof Error ? error.message : "Unable to load coupons." },
+      { status: 500 }
+    );
+  }
 }
 
 export async function POST(request: Request) {
@@ -91,7 +101,7 @@ export async function POST(request: Request) {
 
     const code = normalizeCode(body.code);
     if (!code) {
-      return Response.json({ error: "Coupon code is required." }, { status: 400 });
+      return Response.json({ ok: false, error: "Coupon code is required." }, { status: 400 });
     }
 
     await db
@@ -107,10 +117,10 @@ export async function POST(request: Request) {
       )
       .run();
 
-    return GET();
+    return listCoupons();
   } catch (error) {
     return Response.json(
-      { error: error instanceof Error ? error.message : "Unable to create coupon." },
+      { ok: false, error: error instanceof Error ? error.message : "Unable to create coupon." },
       { status: 400 }
     );
   }
@@ -130,12 +140,12 @@ export async function PATCH(request: Request) {
     };
 
     if (!body.id) {
-      return Response.json({ error: "Coupon ID is required." }, { status: 400 });
+      return Response.json({ ok: false, error: "Coupon ID is required." }, { status: 400 });
     }
 
     const code = normalizeCode(body.code);
     if (!code) {
-      return Response.json({ error: "Coupon code is required." }, { status: 400 });
+      return Response.json({ ok: false, error: "Coupon code is required." }, { status: 400 });
     }
 
     await db
@@ -152,10 +162,10 @@ export async function PATCH(request: Request) {
       )
       .run();
 
-    return GET();
+    return listCoupons();
   } catch (error) {
     return Response.json(
-      { error: error instanceof Error ? error.message : "Unable to update coupon." },
+      { ok: false, error: error instanceof Error ? error.message : "Unable to update coupon." },
       { status: 400 }
     );
   }
@@ -168,14 +178,14 @@ export async function DELETE(request: Request) {
     const body = (await request.json()) as { id?: number };
 
     if (!body.id) {
-      return Response.json({ error: "Coupon ID is required." }, { status: 400 });
+      return Response.json({ ok: false, error: "Coupon ID is required." }, { status: 400 });
     }
 
     await db.prepare("DELETE FROM coupons WHERE id = ?").bind(body.id).run();
-    return GET();
+    return listCoupons();
   } catch (error) {
     return Response.json(
-      { error: error instanceof Error ? error.message : "Unable to delete coupon." },
+      { ok: false, error: error instanceof Error ? error.message : "Unable to delete coupon." },
       { status: 400 }
     );
   }
