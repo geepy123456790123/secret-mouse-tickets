@@ -64,23 +64,24 @@ export const metadata: Metadata = {
   icons: {
     icon: [
       {
-        url: "/favicon-32x32.png",
+        url: "/icons/detective-mouse-32.png",
         type: "image/png",
         sizes: "32x32",
       },
       {
-        url: "/favicon-48x48.png",
+        url: "/icons/detective-mouse-48.png",
         type: "image/png",
         sizes: "48x48",
       },
       {
-        url: "/sparkles-favicon.svg",
-        type: "image/svg+xml",
+        url: "/icons/detective-mouse-16.png",
+        type: "image/png",
+        sizes: "16x16",
       },
     ],
-    shortcut: "/favicon-32x32.png",
+    shortcut: "/icons/detective-mouse-32.png",
     apple: {
-      url: "/apple-touch-icon.png",
+      url: "/icons/detective-mouse-180.png",
       sizes: "180x180",
       type: "image/png",
     },
