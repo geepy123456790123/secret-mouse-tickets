@@ -63,25 +63,26 @@ export const metadata: Metadata = {
   },
   icons: {
     icon: [
+      { url: "/icons/secret-ticket.svg", type: "image/svg+xml", sizes: "any" },
       {
-        url: "/icons/detective-mouse-32.png",
+        url: "/icons/secret-ticket-32.png",
         type: "image/png",
         sizes: "32x32",
       },
       {
-        url: "/icons/detective-mouse-48.png",
+        url: "/icons/secret-ticket-48.png",
         type: "image/png",
         sizes: "48x48",
       },
       {
-        url: "/icons/detective-mouse-16.png",
+        url: "/icons/secret-ticket-16.png",
         type: "image/png",
         sizes: "16x16",
       },
     ],
-    shortcut: "/icons/detective-mouse-32.png",
+    shortcut: "/icons/secret-ticket-32.png",
     apple: {
-      url: "/icons/detective-mouse-180.png",
+      url: "/icons/secret-ticket-180.png",
       sizes: "180x180",
       type: "image/png",
     },
