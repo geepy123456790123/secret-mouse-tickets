@@ -159,6 +159,6 @@ The reminder flow applies coupon code `COMEBACK25` to qualifying pending orders 
 
 The Trustpilot workflow checks for eligible orders every 30 minutes. Orders qualify four hours after a positive payment, starting November 27, 2026 (Central time). The workflow sends one invitation per eligible order.
 
-The workflow calls `https://secretmousetickets.com/api/admin/trustpilot-review-requests` with the repository secret `ADMIN_INGEST_TOKEN`.
+GitHub starts the Cloudflare workflow `secret-mouse-trustpilot-reviews` with the production account credentials used for deployment and waits for its send counts. The job uses the production orders database and email provider directly.
 
 The review email sends customers to `TRUSTPILOT_REVIEW_URL`, which defaults to the public Trustpilot page for `secretmousetickets.com`.

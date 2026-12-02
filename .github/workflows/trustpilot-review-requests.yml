@@ -16,13 +16,23 @@ jobs:
     steps:
       - name: Send Trustpilot review requests
         env:
-          ADMIN_INGEST_TOKEN: ${{ secrets.ADMIN_INGEST_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           set -euo pipefail
-          : "${ADMIN_INGEST_TOKEN:?Missing production admin token}"
-          result=$(curl --fail --show-error --silent \
-            -X POST \
-            -H "Authorization: Bearer ${ADMIN_INGEST_TOKEN}" \
-            "https://secretmousetickets.com/api/admin/trustpilot-review-requests")
-          jq '{considered, sent, failed}' <<< "$result"
-          jq -e '.ok == true and .failed == 0 and .sent == .considered' <<< "$result" > /dev/null
+          instances="https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/workflows/secret-mouse-trustpilot-reviews/instances"
+          instance="github-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          auth="Authorization: Bearer ${CLOUDFLARE_API_TOKEN}"
+          curl -fsS -H "$auth" --json "$(jq -n --arg id "$instance" '{id:$id}')" "$instances" | jq -e '.success' > /dev/null
+
+          while true; do
+            response=$(curl -fsS --retry 2 -H "$auth" "$instances/$instance")
+            status=$(jq -er '.result.status' <<< "$response")
+            case "$status" in
+              complete)
+                jq '.result.output | if type == "string" then fromjson else . end | {considered, sent, failed}' <<< "$response"
+                exit 0 ;;
+              queued|running|waiting) sleep 5 ;;
+              *) echo "Production review job ended with status $status"; exit 1 ;;
+            esac
+          done
