@@ -157,19 +157,8 @@ The reminder flow applies coupon code `COMEBACK25` to qualifying pending orders 
 
 ## Trustpilot review requests
 
-Completed orders can now trigger a follow-up review request email:
+The Trustpilot workflow checks for eligible orders every 30 minutes. Orders qualify four hours after a positive payment, starting November 27, 2026 (Central time). The workflow sends one invitation per eligible order.
 
-- Workflow: `.github/workflows/trustpilot-review-requests.yml`
-- Schedule: every 30 minutes
-- Reminder timing: one review request per paid order after it has been paid for at least 4 hours
-
-The workflow calls:
-
-- `${SITE_BASE_URL}/api/admin/trustpilot-review-requests`
-
-Recommended GitHub Actions configuration:
-
-- Repository variable `SITE_BASE_URL`
-- Repository secret `SITE_BYPASS_TOKEN` when the chosen host is protected
+The workflow calls `https://secretmousetickets.com/api/admin/trustpilot-review-requests` with the repository secret `ADMIN_INGEST_TOKEN`.
 
 The review email sends customers to `TRUSTPILOT_REVIEW_URL`, which defaults to the public Trustpilot page for `secretmousetickets.com`.

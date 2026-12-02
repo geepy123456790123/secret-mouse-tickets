@@ -17,17 +17,12 @@ jobs:
       - name: Send Trustpilot review requests
         env:
           ADMIN_INGEST_TOKEN: ${{ secrets.ADMIN_INGEST_TOKEN }}
-          SITE_BASE_URL: ${{ vars.SITE_BASE_URL }}
-          SITE_BYPASS_TOKEN: ${{ secrets.SITE_BYPASS_TOKEN }}
         run: |
-          BASE_URL="${SITE_BASE_URL:-https://secretmousetickets.com}"
-          EXTRA_HEADERS=()
-          if [ -n "${SITE_BYPASS_TOKEN:-}" ]; then
-            EXTRA_HEADERS+=(-H "OAI-Sites-Authorization: Bearer ${SITE_BYPASS_TOKEN}")
-          fi
-
-          curl --fail --show-error --silent \
+          set -euo pipefail
+          : "${ADMIN_INGEST_TOKEN:?Missing production admin token}"
+          result=$(curl --fail --show-error --silent \
             -X POST \
             -H "Authorization: Bearer ${ADMIN_INGEST_TOKEN}" \
-            "${EXTRA_HEADERS[@]}" \
-            "${BASE_URL}/api/admin/trustpilot-review-requests"
+            "https://secretmousetickets.com/api/admin/trustpilot-review-requests")
+          jq '{considered, sent, failed}' <<< "$result"
+          jq -e '.ok == true and .failed == 0 and .sent == .considered' <<< "$result" > /dev/null

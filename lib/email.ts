@@ -236,11 +236,13 @@ export async function sendEmail({
   subject,
   text,
   html,
+  idempotencyKey,
 }: {
   to: string;
   subject: string;
   text: string;
   html: string;
+  idempotencyKey?: string;
 }) {
   const runtime = env as typeof env & {
     RESEND_API_KEY?: string;
@@ -256,6 +258,7 @@ export async function sendEmail({
     headers: {
       Authorization: `Bearer ${runtime.RESEND_API_KEY}`,
       "Content-Type": "application/json",
+      ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
     },
     body: JSON.stringify({
       from: runtime.FROM_EMAIL ?? "Secret Mouse Tickets <hello@secretmousetickets.com>",

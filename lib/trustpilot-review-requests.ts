@@ -2,6 +2,8 @@ import { getRawDb } from "@/db";
 import { buildTrustpilotReviewEmail, sendEmail } from "@/lib/email";
 
 export const TRUSTPILOT_REVIEW_REQUEST_DELAY_HOURS = 4;
+// The first production purchase approved for an invitation was on November 27.
+const FIRST_ELIGIBLE_PAYMENT_UTC = "2026-11-27 06:00:00";
 export const DEFAULT_TRUSTPILOT_REVIEW_URL =
   "https://www.trustpilot.com/evaluate/secretmousetickets.com";
 
@@ -39,7 +41,11 @@ export async function sendTrustpilotReviewRequests({
         subject: message.subject,
         text: message.bodyText,
         html: message.html,
+        idempotencyKey: `trustpilot-review/${order.order_id}`,
       });
+      if (!emailResult.providerMessageId) {
+        throw new Error("The email provider did not confirm the review request.");
+      }
 
       await db
         .prepare(
@@ -88,7 +94,8 @@ async function loadPaidOrderCandidates(db: Db, limit: number) {
       FROM orders
       JOIN leads ON leads.id = orders.lead_id
       WHERE orders.status = 'paid'
-        AND orders.paid_at IS NOT NULL
+        AND orders.amount_cents > 0
+        AND datetime(orders.paid_at) >= ?
         AND datetime(orders.paid_at) <= datetime('now', ?)
         AND NOT EXISTS (
           SELECT 1
@@ -99,7 +106,7 @@ async function loadPaidOrderCandidates(db: Db, limit: number) {
       ORDER BY datetime(orders.paid_at) ASC
       LIMIT ?`
     )
-    .bind(`-${TRUSTPILOT_REVIEW_REQUEST_DELAY_HOURS} hours`, limit)
+    .bind(FIRST_ELIGIBLE_PAYMENT_UTC, `-${TRUSTPILOT_REVIEW_REQUEST_DELAY_HOURS} hours`, limit)
     .all<PaidOrderCandidate>();
 
   return rows.results ?? [];
