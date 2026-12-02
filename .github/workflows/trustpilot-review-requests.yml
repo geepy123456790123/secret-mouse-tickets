@@ -23,7 +23,8 @@ jobs:
           instances="https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/workflows/secret-mouse-trustpilot-reviews/instances"
           instance="github-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           auth="Authorization: Bearer ${CLOUDFLARE_API_TOKEN}"
-          curl -fsS -H "$auth" --json "$(jq -n --arg id "$instance" '{id:$id}')" "$instances" | jq -e '.success' > /dev/null
+          response=$(curl -fsS -H "$auth" --json "$(jq -n --arg id "$instance" '{instance_id:$id}')" "$instances")
+          instance=$(jq -er 'select(.success == true) | .result.id' <<< "$response")
 
           while true; do
             response=$(curl -fsS --retry 2 -H "$auth" "$instances/$instance")
